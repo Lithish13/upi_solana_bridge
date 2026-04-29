@@ -3,6 +3,7 @@ import {
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
+  SendTransactionError,
   SystemProgram,
   Transaction,
   sendAndConfirmTransaction,
@@ -49,18 +50,45 @@ export async function sendDevnetDemoTransfer(recipientAddress?: string) {
   const connection = new Connection(DEVNET_RPC_URL, "confirmed");
   const sender = getSenderKeypair();
   const recipient = getRecipient(recipientAddress);
+  const transferLamports = Math.round(DEMO_SOL_AMOUNT * LAMPORTS_PER_SOL);
+
+  const senderBalance = await connection.getBalance(sender.publicKey, "confirmed");
+  const minimumRequiredLamports = transferLamports + 5000;
+  if (senderBalance < minimumRequiredLamports) {
+    const senderSol = (senderBalance / LAMPORTS_PER_SOL).toFixed(6);
+    const requiredSol = (minimumRequiredLamports / LAMPORTS_PER_SOL).toFixed(6);
+    throw new Error(
+      `Sender wallet has insufficient devnet SOL. Balance: ${senderSol} SOL, required: at least ${requiredSol} SOL.`,
+    );
+  }
 
   const transaction = new Transaction().add(
     SystemProgram.transfer({
       fromPubkey: sender.publicKey,
       toPubkey: recipient,
-      lamports: Math.round(DEMO_SOL_AMOUNT * LAMPORTS_PER_SOL),
+      lamports: transferLamports,
     }),
   );
 
-  const signature = await sendAndConfirmTransaction(connection, transaction, [
-    sender,
-  ]);
+  try {
+    const signature = await sendAndConfirmTransaction(connection, transaction, [
+      sender,
+    ]);
 
-  return signature;
+    return signature;
+  } catch (error) {
+    if (error instanceof SendTransactionError) {
+      let logs: string[] | undefined;
+      try {
+        logs = await error.getLogs(connection);
+      } catch {
+        logs = undefined;
+      }
+
+      const logsText = logs?.length ? ` Logs: ${logs.join(" | ")}` : "";
+      throw new Error(`Transaction simulation failed.${logsText}`);
+    }
+
+    throw error;
+  }
 }
